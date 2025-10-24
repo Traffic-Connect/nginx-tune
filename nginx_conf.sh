@@ -352,32 +352,42 @@ then
 fi
 log_success "Systemd override для NGINX установлен."
 
-# === Настройка limits.conf ===
-print_stage "Настройка limits.conf"
+# === Настройка limits.conf (root и все пользователи) ===
+print_stage "Настройка limits.conf (root и *)"
 SOFT_NOFILE_LIMIT=1048576
-print_param "* soft nofile" "$SOFT_NOFILE_LIMIT"
-print_param "* hard nofile" "$HARD_NOFILE_LIMIT"
-if ! grep -q "\* soft nofile $SOFT_NOFILE_LIMIT" $LIMITS_CONF; then
-    if echo "* soft nofile $SOFT_NOFILE_LIMIT" >> $LIMITS_CONF; then
-        log_success "* soft nofile $SOFT_NOFILE_LIMIT добавлен в limits.conf."
-    else
-        log_error "Не удалось добавить * soft nofile $SOFT_NOFILE_LIMIT в limits.conf!"
-        exit 1
-    fi
-else
-    log_warn "* soft nofile $SOFT_NOFILE_LIMIT уже присутствует в limits.conf."
-fi
-if ! grep -q "\* hard nofile $HARD_NOFILE_LIMIT" $LIMITS_CONF; then
-    if echo "* hard nofile $HARD_NOFILE_LIMIT" >> $LIMITS_CONF; then
-        log_success "* hard nofile $HARD_NOFILE_LIMIT добавлен в limits.conf."
-    else
-        log_error "Не удалось добавить * hard nofile $HARD_NOFILE_LIMIT в limits.conf!"
-        exit 1
-    fi
-else
-    log_warn "* hard nofile $HARD_NOFILE_LIMIT уже присутствует в limits.conf."
-fi
+HARD_NOFILE_LIMIT=1048576
 
+# Функция: создать или обновить строку '<user> <type> nofile <value>'
+set_limit() {
+    local user="$1"     # 'root' или '*'
+    local type="$2"     # 'soft' или 'hard'
+    local value="$3"    # число
+    # Экранируем * в шаблоне для sed/grep
+    local user_esc="${user//\*/\\*}"
+    local pattern="^[[:space:]]*${user_esc}[[:space:]]+${type}[[:space:]]+nofile[[:space:]]+[0-9]+"
+
+    if grep -Eq "$pattern" "$LIMITS_CONF"; then
+        # Обновляем существующее значение
+        run_or_echo "sed -ri 's|^([[:space:]]*${user_esc}[[:space:]]+${type}[[:space:]]+nofile[[:space:]]+)[0-9]+.*$|\\1${value}|' \"$LIMITS_CONF\""
+    else
+        # Добавляем новую строку
+        run_or_echo "echo '${user} ${type} nofile ${value}' >> \"$LIMITS_CONF\""
+    fi
+}
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    log_warn "[DRY-RUN] В $LIMITS_CONF были бы добавлены/обновлены строки:"
+    echo "    root soft nofile $SOFT_NOFILE_LIMIT"
+    echo "    root hard nofile $HARD_NOFILE_LIMIT"
+    echo "    *    soft nofile $SOFT_NOFILE_LIMIT"
+    echo "    *    hard nofile $HARD_NOFILE_LIMIT"
+else
+    set_limit root soft "$SOFT_NOFILE_LIMIT"
+    set_limit root hard "$HARD_NOFILE_LIMIT"
+    set_limit '*'  soft "$SOFT_NOFILE_LIMIT"
+    set_limit '*'  hard "$HARD_NOFILE_LIMIT"
+    log_success "Строки для root и * в $LIMITS_CONF добавлены/обновлены."
+fi
 # === Применение лимитов для текущей сессии ===
 print_stage "Применение лимитов для текущей сессии"
 ulimit -n $HARD_NOFILE_LIMIT
