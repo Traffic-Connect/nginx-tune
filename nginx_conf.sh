@@ -445,7 +445,7 @@ if command -v getenforce >/dev/null 2>&1; then
     fi
 fi
 if command -v aa-status >/dev/null 2>&1; then
-    AA_STATUS=$(aa-status --enforced 2>/dev/null | grep nginx)
+    AA_STATUS=$(aa-status --enforced 2>/dev/null | grep nginx || :)
     if [ -n "$AA_STATUS" ]; then
         log_warn "AppArmor профили для NGINX активны!"
     fi
@@ -475,14 +475,12 @@ WORKER_CONNECTIONS=4096
 WORKER_PROCESSES=auto
 WORKER_CPU_AFFINITY=""
 MULTI_ACCEPT="on"
-REUSEPORT="on"
 print_stage "Параметры NGINX (расширенные)"
 print_param "worker_rlimit_nofile" "$WORKER_RLIMIT_NOFILE"
 print_param "worker_connections" "$WORKER_CONNECTIONS"
 print_param "worker_processes" "$WORKER_PROCESSES"
 print_param "worker_cpu_affinity" "${WORKER_CPU_AFFINITY:-не задано}"
 print_param "multi_accept" "$MULTI_ACCEPT"
-print_param "reuseport" "$REUSEPORT"
 
 # === Интерактивный режим ===
 # Переменная INTERACTIVE уже инициализирована в начале скрипта
@@ -544,7 +542,7 @@ for pamfile in /etc/pam.d/common-session /etc/pam.d/common-session-noninteractiv
 done
 
 # === Вставка новых параметров в nginx.conf ===
-# (worker_processes, worker_cpu_affinity, multi_accept, reuseport)
+# (worker_processes, worker_cpu_affinity, multi_accept)
 # worker_processes на глобальном уровне
 if grep -qE '^\s*worker_processes' "$NGINX_CONF"; then
     if ! sed -i "s/^\s*worker_processes.*/worker_processes $WORKER_PROCESSES;/" "$NGINX_CONF"; then
@@ -567,27 +565,25 @@ if [ -n "$WORKER_CPU_AFFINITY" ]; then
         fi
     fi
 fi
-# multi_accept и reuseport в секции events
+# multi_accept  в секции events
 if grep -q "^\s*events\s*{" "$NGINX_CONF"; then
-    awk -v multi="$MULTI_ACCEPT" -v reuse="$REUSEPORT" '
+    awk -v multi="$MULTI_ACCEPT" '
     BEGIN {in_events=0}
     /^\s*events\s*{/ {in_events=1; print; next}
     in_events && /^\s*}/ {
         print "    multi_accept " multi ";";
-        print "    reuseport " reuse ";";
         in_events=0; print; next
     }
     in_events && /multi_accept/ {next}
-    in_events && /reuseport/ {next}
     {print}
     ' "$NGINX_CONF" > "$NGINX_CONF.tmp" && mv "$NGINX_CONF.tmp" "$NGINX_CONF"
 else
-    echo -e "events {\n    multi_accept $MULTI_ACCEPT;\n    reuseport $REUSEPORT;\n}" >> "$NGINX_CONF"
+    echo -e "events {\n    multi_accept $MULTI_ACCEPT;\n" >> "$NGINX_CONF"
 fi
 
 # === Проверка успешности вставки новых параметров в nginx.conf ===
 print_stage "Проверка наличия параметров в nginx.conf"
-for param in "worker_rlimit_nofile" "worker_connections" "worker_processes" "multi_accept" "reuseport"; do
+for param in "worker_rlimit_nofile" "worker_connections" "worker_processes" "multi_accept"; do
     if grep -q "$param" "$NGINX_CONF"; then
         log_success "$param найден в nginx.conf"
     else
